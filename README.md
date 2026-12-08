@@ -24,3 +24,19 @@ likya-outdoor-returns/
 ├── data/               # Sentetik veri seti (CSV/SQL) ve veri üretme betiği
 ├── docs/               # ER diyagramı, wireframe'ler ve 1. hafta kontrol PDF'i
 └── excel-kontrol/      # Elle / Excel çapraz kontrol dosyaları
+```
+## 4. Kullanıcı Rolleri
+1. **Müşteri Hizmetleri:** İade talebini kaydeder, 14 gün ve ürün türü politikasına göre onay/ret verir, para iadesini tamamlar.
+2. **İade Muayene Personeli:** Depoya ulaşan koliyi kabul eder, durum sınıfını (A, B, C, D) ve bulguları girer, sistemin önerdiği değerlendirme kararını onaylar veya gerekçeyle değiştirir.
+3. **Yönetici:** İndirim oranları, yenileme maliyetleri ve sezonluk değer kaybı parametrelerini günceller; KPI ve raporları izler.
+
+## 5. Kullanılan Tedarik Zinciri ve Lojistik Kavramları
+* **Tersine Lojistik & Durum Makinesi:** İade akışı (`Talep → Onay → Kabul → Muayene → Karar → Kapanış`) sıralı ve geri atlamasız izlenir, aşama süreleri ölçülür.
+* **Değerlendirme Kararı (Disposition) ve NRV:** 5 alternatif seçeneğin Net Geri Kazanım Değeri (NRV) hesaplanarak en yüksek getiriyi sağlayan seçenek önerilir.
+* **Sezon Değer Kaybı:** Sezonluk ürünlerde (çadır, uyku tulumu) sezon sonuna kalan haftaya göre haftalık değer kaybı uygulanır.
+* **Kapalı Döngü Tedarik Zinciri:** Yeniden satış ve outlet kararları ilgili stok kategorilerine otomatik geri eklenir.
+* **İade Oranı ve Pareto Analizi:** Ürün/kategori bazında iade oranları ve iade nedenlerinin kümülatif Pareto dağılımı hesaplanır.
+* **İade Maliyeti ve Çevrim Süresi:** Ters kargo, işçilik, yenileme ve değer kaybı kalemlerinden birim iade maliyeti ile aşama bazlı çevrim süreleri hesaplanır.
+
+## 6. Yapay Zekâ Kullanım Beyanı
+Projenin analiz, dokümantasyon ve kod iskeleti oluşturma süreçlerinde Google Gemini aracından yararlanılmıştır. Üretilen tüm veri modelleri ve NRV/Pareto formülleri ders notları ve B06 proje dosyasındaki tanımlarla karşılaştırılarak doğrulanmıştır.
