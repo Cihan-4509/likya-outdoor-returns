@@ -1,0 +1,4 @@
+siparis_id,sku,iade_tarihi,iade_nedeni,tahmini_satis_fiyati,yenileme_maliyeti,satis_gideri
+SIP-2026-0001,LKY-KMP-001,2026-12-10,Beden_Uyumsuzlugu,5900.0,150.0,420.0
+SIP-2026-0002,LKY-YRY-001,2026-12-11,Vazgecme,3400.0,220.0,280.0
+SIP-2026-0003,LKY-TRM-001,2026-12-12,Kargo_Hasari,900.0,1400.0,150.0
