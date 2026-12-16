@@ -51,8 +51,10 @@ class GirisPenceresi:
         kul = self.kul_giris.get().strip()
         sifre = self.sifre_giris.get().strip()
         baglanti = baglanti_al()
-        kayit = baglanti.execute("SELECT kullanici_adi, ad_soyad, rol FROM kullanicilar WHERE kullanici_adi = ?", (kul,)).fetchone()
-        baglanti.close()
+        try:
+            kayit = baglanti.execute("SELECT kullanici_adi, ad_soyad, rol FROM kullanicilar WHERE kullanici_adi = ?", (kul,)).fetchone()
+        finally:
+            baglanti.close()
 
         if not kayit or VARSAYILAN_SIFRELER.get(kul) != sifre:
             return messagebox.showerror("Giriş Başarısız", "Kullanıcı adı veya şifre hatalı!\n(Test şifresi: 1234)")
@@ -129,17 +131,18 @@ class IkinciTurUygulamasi:
         self.yeni_aciklama = tk.StringVar()
 
         tk.Label(form1, text="Sipariş No:", bg="white", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=4)
-        self.siparis_combo = ttk.Combobox(form1, textvariable=self.yeni_siparis, width=18)
+        self.siparis_combo = ttk.Combobox(form1, textvariable=self.yeni_siparis, width=36)
         self.siparis_combo.grid(row=0, column=1, padx=6, pady=4)
+        self.siparis_combo.bind("<<ComboboxSelected>>", self._siparis_secildi)
 
         tk.Label(form1, text="İade Nedeni:", bg="white", font=("Segoe UI", 9, "bold")).grid(row=0, column=2, sticky="w", padx=(12, 0))
-        ttk.Combobox(form1, textvariable=self.yeni_neden, values=["Beden_Uyumsuzlugu", "Uretim_Hatasi", "Kargo_Hasari", "Vazgecme", "Eksik_Parca"], state="readonly", width=24).grid(row=0, column=3, padx=6)
+        ttk.Combobox(form1, textvariable=self.yeni_neden, values=["Beden_Uyumsuzlugu", "Uretim_Hatasi", "Kargo_Hasari", "Vazgecme", "Eksik_Parca"], state="readonly", width=22).grid(row=0, column=3, padx=6)
 
         tk.Label(form1, text="Talep Tarihi:", bg="white", font=("Segoe UI", 9, "bold")).grid(row=0, column=4, sticky="w", padx=(12, 0))
         tk.Entry(form1, textvariable=self.yeni_tarih, width=14).grid(row=0, column=5, padx=6)
 
         tk.Label(form1, text="Açıklama:", bg="white", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=4)
-        tk.Entry(form1, textvariable=self.yeni_aciklama, width=46).grid(row=1, column=1, columnspan=3, sticky="w", padx=6, pady=4)
+        tk.Entry(form1, textvariable=self.yeni_aciklama, width=56).grid(row=1, column=1, columnspan=3, sticky="w", padx=6, pady=4)
 
         btn_politika = tk.Button(form1, text="Politika Kontrolü Yap & Kaydet", command=self._yeni_iade_olustur, bg="#2E6B30", fg="white", font=("Segoe UI", 9, "bold"), padx=14, pady=4)
         btn_politika.grid(row=1, column=4, columnspan=2, sticky="e", padx=6)
@@ -266,84 +269,108 @@ class IkinciTurUygulamasi:
         self.ozet_tablo = self._tablo_kur(s5, {"karar": "Karar Kanalı", "adet": "Adet", "liste": "Toplam Liste (TL)", "nrv": "Toplam NRV (TL)", "ort": "Ort. NRV (TL)"}, 180)
         self.denetim_tablo = self._tablo_kur(s5, {"lid": "Log ID", "iid": "İade ID", "onceki": "Önceki Durum", "yeni": "Yeni Durum", "kul": "Kullanıcı", "zaman": "Zaman", "not": "Açıklama"}, 145)
 
+    def _siparis_secildi(self, _=None):
+        secilen = self.yeni_siparis.get()
+        if "(" in secilen and ")" in secilen:
+            sip_tarih = secilen.split("(")[1].split(")")[0].strip()
+            self.yeni_tarih.set(sip_tarih)
+
     def tum_verileri_yenile(self):
         baglanti = baglanti_al()
-        c = baglanti.cursor()
+        try:
+            c = baglanti.cursor()
 
-        siparisler = [r[0] for r in c.execute("SELECT siparis_id FROM siparisler ORDER BY siparis_id DESC LIMIT 40")]
-        self.siparis_combo["values"] = siparisler
-        if siparisler and not self.yeni_siparis.get():
-            self.yeni_siparis.set(siparisler[0])
+            siparisler = [
+                f"{r[0]} ({r[1]}) | {r[2]}"
+                for r in c.execute("SELECT s.siparis_id, s.siparis_tarihi, u.urun_adi FROM siparisler s JOIN urunler u ON s.sku=u.sku ORDER BY s.siparis_id DESC LIMIT 40")
+            ]
+            self.siparis_combo["values"] = siparisler
+            if siparisler and not self.yeni_siparis.get():
+                self.yeni_siparis.set(siparisler[0])
+                self._siparis_secildi()
 
-        toplam = c.execute("SELECT COUNT(*) FROM iade_talepleri").fetchone()[0]
-        biten = c.execute("SELECT COUNT(*) FROM iade_talepleri WHERE mevcut_durum IN ('STOGA_ALINDI','OUTLET_SATIS','TEDARIKCI_IADE','HURDA_BERTARAF')").fetchone()[0]
-        top_nrv = c.execute("SELECT COALESCE(SUM(nrv_degeri),0) FROM iade_talepleri WHERE nrv_degeri > 0").fetchone()[0]
-        ort_oran = c.execute("SELECT AVG(CASE WHEN u.liste_fiyati>0 THEN (i.nrv_degeri/u.liste_fiyati)*100 ELSE 0 END) FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku WHERE i.nrv_degeri>0").fetchone()[0] or 0
+            toplam = c.execute("SELECT COUNT(*) FROM iade_talepleri").fetchone()[0]
+            biten = c.execute("SELECT COUNT(*) FROM iade_talepleri WHERE mevcut_durum IN ('STOGA_ALINDI','OUTLET_SATIS','TEDARIKCI_IADE','HURDA_BERTARAF')").fetchone()[0]
+            top_nrv = c.execute("SELECT COALESCE(SUM(nrv_degeri),0) FROM iade_talepleri WHERE nrv_degeri > 0").fetchone()[0]
+            ort_oran = c.execute("SELECT AVG(CASE WHEN u.liste_fiyati>0 THEN (i.nrv_degeri/u.liste_fiyati)*100 ELSE 0 END) FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku WHERE i.nrv_degeri>0").fetchone()[0] or 0
 
-        self.kpi["toplam"].config(text=str(toplam))
-        self.kpi["biten"].config(text=str(biten))
-        self.kpi["acik"].config(text=str(toplam - biten))
-        self.kpi["nrv"].config(text=f"{top_nrv:,.2f} TL")
-        self.kpi["oran"].config(text=f"%{ort_oran:.1f}")
+            self.kpi["toplam"].config(text=str(toplam))
+            self.kpi["biten"].config(text=str(biten))
+            self.kpi["acik"].config(text=str(toplam - biten))
+            self.kpi["nrv"].config(text=f"{top_nrv:,.2f} TL")
+            self.kpi["oran"].config(text=f"%{ort_oran:.1f}")
 
-        for t in (self.talep_tablo, self.urun_tablo, self.ozet_tablo, self.stok_tablo, self.denetim_tablo):
-            t.delete(*t.get_children())
+            for t in (self.talep_tablo, self.urun_tablo, self.ozet_tablo, self.stok_tablo, self.denetim_tablo):
+                t.delete(*t.get_children())
 
-        for r in c.execute("SELECT i.iade_id, i.siparis_id, u.urun_adi, i.iade_nedeni, i.iade_tarihi, i.mevcut_durum FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku ORDER BY i.iade_id DESC"):
-            self.talep_tablo.insert("", "end", values=tuple(r))
+            for r in c.execute("SELECT i.iade_id, i.siparis_id, u.urun_adi, i.iade_nedeni, i.iade_tarihi, i.mevcut_durum FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku ORDER BY i.rowid DESC"):
+                self.talep_tablo.insert("", "end", values=tuple(r))
 
-        for r in c.execute("SELECT * FROM urunler ORDER BY sku"):
-            d = dict(r)
-            hijyen = d.get("hijyen_urunu_mu", d.get("hijyen_hassas_mi", d.get("hijyen", 0)))
-            self.urun_tablo.insert("", "end", values=(
-                d.get("sku", ""), d.get("urun_adi", ""), d.get("kategori", ""),
-                f"{float(d.get('birim_maliyet', 0)):,.2f}", f"{float(d.get('liste_fiyati', 0)):,.2f}",
-                "Evet" if hijyen else "Hayır"
-            ))
+            for r in c.execute("SELECT * FROM urunler ORDER BY sku"):
+                d = dict(r)
+                hijyen = d.get("hijyen_urunu_mu", d.get("hijyen_hassas_mi", d.get("hijyen", 0)))
+                self.urun_tablo.insert("", "end", values=(
+                    d.get("sku", ""), d.get("urun_adi", ""), d.get("kategori", ""),
+                    f"{float(d.get('birim_maliyet', 0)):,.2f}", f"{float(d.get('liste_fiyati', 0)):,.2f}",
+                    "Evet" if hijyen else "Hayır"
+                ))
 
-        for r in c.execute("SELECT i.karar_onerisi, COUNT(*), SUM(u.liste_fiyati), SUM(i.nrv_degeri), AVG(i.nrv_degeri) FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku GROUP BY i.karar_onerisi ORDER BY 4 DESC"):
-            self.ozet_tablo.insert("", "end", values=(r[0], r[1], f"{r[2]:,.2f}", f"{r[3]:,.2f}", f"{r[4]:,.2f}"))
+            for r in c.execute("SELECT i.karar_onerisi, COUNT(*), SUM(u.liste_fiyati), SUM(i.nrv_degeri), AVG(i.nrv_degeri) FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku GROUP BY i.karar_onerisi ORDER BY 4 DESC"):
+                self.ozet_tablo.insert("", "end", values=(r[0], r[1], f"{r[2]:,.2f}", f"{r[3]:,.2f}", f"{r[4]:,.2f}"))
 
-        for r in c.execute("SELECT sh.hareket_id, sh.iade_id, sh.sku, u.urun_adi, sh.lokasyon_kodu, sl.depo_bolgesi, sh.hareket_turu, sh.hareket_tarihi FROM stok_hareketleri sh JOIN urunler u ON sh.sku=u.sku JOIN stok_lokasyonlari sl ON sh.lokasyon_kodu=sl.lokasyon_kodu ORDER BY sh.hareket_id DESC"):
-            self.stok_tablo.insert("", "end", values=tuple(r))
+            for r in c.execute("SELECT sh.hareket_id, sh.iade_id, sh.sku, u.urun_adi, sh.lokasyon_kodu, sl.depo_bolgesi, sh.hareket_turu, sh.hareket_tarihi FROM stok_hareketleri sh JOIN urunler u ON sh.sku=u.sku JOIN stok_lokasyonlari sl ON sh.lokasyon_kodu=sl.lokasyon_kodu ORDER BY sh.hareket_id DESC"):
+                self.stok_tablo.insert("", "end", values=tuple(r))
 
-        for r in c.execute("SELECT * FROM durum_gecmisi ORDER BY log_id DESC"):
-            self.denetim_tablo.insert("", "end", values=tuple(r))
+            for r in c.execute("SELECT * FROM durum_gecmisi ORDER BY log_id DESC"):
+                self.denetim_tablo.insert("", "end", values=tuple(r))
+        finally:
+            baglanti.close()
 
-        baglanti.close()
         self.iade_tablosunu_yenile()
 
     def _yeni_iade_olustur(self):
-        sip_id = self.yeni_siparis.get().strip()
+        sip_id = self.yeni_siparis.get().split("(")[0].split("|")[0].strip()
         neden = self.yeni_neden.get()
         talep_tarihi = self.yeni_tarih.get().strip()
         if not sip_id:
             return messagebox.showwarning("Uyarı", "Lütfen geçerli bir Sipariş No seçin.")
 
-        baglanti = baglanti_al()
-        sip = baglanti.execute("SELECT sku, siparis_tarihi FROM siparisler WHERE siparis_id = ?", (sip_id,)).fetchone()
-        if not sip:
+        baglanti = None
+        try:
+            baglanti = baglanti_al()
+            sip = baglanti.execute("SELECT sku, siparis_tarihi FROM siparisler WHERE siparis_id = ?", (sip_id,)).fetchone()
+            if not sip:
+                return messagebox.showerror("Hata", "Girilen Sipariş No sistemde bulunamadı.")
+
+            gun_farki = (datetime.strptime(talep_tarihi, "%Y-%m-%d") - datetime.strptime(sip["siparis_tarihi"], "%Y-%m-%d")).days
+            if gun_farki < 0 or gun_farki > 14:
+                return messagebox.showwarning("Politika Reddi", f"İade talebi reddedildi!\n\n14 günlük yasal iade süresi aşıldı ({gun_farki} gün geçmiş).")
+            yeni_id = f"IAD-2026-{datetime.now().strftime('%H%M%S%f')[:8]}"
+            durum = "TALEP_ALINDI"        
+            not_metni = self.yeni_aciklama.get().strip() or (f"Politika uygun ({gun_farki} gün)." if durum == "TALEP_ALINDI" else f"14 gün süresi aşıldı ({gun_farki} gün).")
+
+            baglanti.execute(
+                "INSERT INTO iade_talepleri (iade_id, siparis_id, sku, iade_tarihi, iade_nedeni, mevcut_durum, sorumlu_kullanici) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (yeni_id, sip_id, sip["sku"], talep_tarihi, neden, durum, self.kullanici["kullanici_adi"])
+            )
+            baglanti.execute(
+                "INSERT INTO durum_gecmisi (iade_id, onceki_durum, yeni_durum, degistiren_kullanici, islem_zamani, notlar) VALUES (?, 'YOK', ?, ?, ?, ?)",
+                (yeni_id, durum, self.kullanici["kullanici_adi"], datetime.now().strftime("%Y-%m-%d %H:%M"), not_metni)
+            )
+            baglanti.commit()
             baglanti.close()
-            return messagebox.showerror("Hata", "Girilen Sipariş No sistemde bulunamadı.")
+            baglanti = None
 
-        gun_farki = (datetime.strptime(talep_tarihi, "%Y-%m-%d") - datetime.strptime(sip["siparis_tarihi"], "%Y-%m-%d")).days
-        yeni_id = f"IAD-2026-{datetime.now().strftime('%H%M%S')}"
-        durum = "TALEP_ALINDI" if gun_farki <= 14 else "REDDEDILDI"
-        not_metni = self.yeni_aciklama.get().strip() or (f"Politika uygun ({gun_farki} gün)." if durum == "TALEP_ALINDI" else f"14 gün süresi aşıldı ({gun_farki} gün).")
-
-        baglanti.execute(
-            "INSERT INTO iade_talepleri (iade_id, siparis_id, sku, iade_tarihi, iade_nedeni, mevcut_durum, sorumlu_kullanici) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (yeni_id, sip_id, sip["sku"], talep_tarihi, neden, durum, self.kullanici["kullanici_adi"])
-        )
-        baglanti.execute(
-            "INSERT INTO durum_gecmisi (iade_id, onceki_durum, yeni_durum, degistiren_kullanici, islem_zamani, notlar) VALUES (?, 'YOK', ?, ?, ?, ?)",
-            (yeni_id, durum, self.kullanici["kullanici_adi"], datetime.now().strftime("%Y-%m-%d %H:%M"), not_metni)
-        )
-        baglanti.commit()
-        baglanti.close()
-        self.yeni_aciklama.set("")
-        self.tum_verileri_yenile()
-        messagebox.showinfo("Politika Kontrolü Tamamlandı", f"Talep No: {yeni_id}\nDurum: {durum}\n{not_metni}")
+            self.yeni_aciklama.set("")
+            self.tum_verileri_yenile()
+            messagebox.showinfo("Başarıyla Kayıt Yapıldı", f"Başarıyla kayıt yapıldı!\n\nTalep No: {yeni_id}\nDurum: {durum}\nDetay: {not_metni}")
+        except ValueError:
+            messagebox.showerror("Tarih Hatası", "Tarihi YIL-AY-GÜN formatında girin (Örn: 2026-10-05).")
+        except Exception as e:
+            messagebox.showerror("Veritabanı Hatası", f"Kayıt sırasında hata oluştu:\n{e}")
+        finally:
+            if baglanti:
+                baglanti.close()
 
     def _hizli_teslim_al(self):
         secim = self.talep_tablo.selection()
@@ -356,9 +383,11 @@ class IkinciTurUygulamasi:
         try:
             _, mesaj = durum_guncelle(v[0], hedef, self.kullanici["kullanici_adi"], "Hızlı kabul işlemi")
             self.tum_verileri_yenile()
-            messagebox.showinfo("Başarılı", mesaj)
+            messagebox.showinfo("Başarıyla Kayıt Yapıldı", f"Başarıyla kayıt yapıldı!\n\n{mesaj}")
         except GecersizDurumGecisiHatasi as h:
             messagebox.showerror("Kural İhlali", str(h))
+        except Exception as e:
+            messagebox.showerror("Hata", str(e))
 
     def iade_tablosunu_yenile(self):
         self.iade_tablo.delete(*self.iade_tablo.get_children())
@@ -370,9 +399,11 @@ class IkinciTurUygulamasi:
             sorgu += " AND i.mevcut_durum = ?"
             params.append(durum)
         baglanti = baglanti_al()
-        for r in baglanti.execute(sorgu + " ORDER BY i.iade_id DESC", params):
-            self.iade_tablo.insert("", "end", values=(r[0], r[1], r[2], r[3], r[4], r[5], f"{r[6]:,.2f}", r[7]))
-        baglanti.close()
+        try:
+            for r in baglanti.execute(sorgu + " ORDER BY i.rowid DESC", params):
+                self.iade_tablo.insert("", "end", values=(r[0], r[1], r[2], r[3], r[4], r[5], f"{r[6]:,.2f}", r[7]))
+        finally:
+            baglanti.close()
 
     def _secili_iade_guncelle(self, _=None):
         secim = self.iade_tablo.selection()
@@ -393,9 +424,11 @@ class IkinciTurUygulamasi:
             _, mesaj = durum_guncelle(self.iade_tablo.item(secim[0], "values")[0], self.hedef_secim.get(), self.kullanici["kullanici_adi"], self.not_giris.get().strip() or "Arayüz güncellemesi")
             self.not_giris.delete(0, tk.END)
             self.tum_verileri_yenile()
-            messagebox.showinfo("Başarılı", mesaj)
+            messagebox.showinfo("Başarıyla Kayıt Yapıldı", f"Başarıyla kayıt yapıldı!\n\n{mesaj}")
         except GecersizDurumGecisiHatasi as h:
             messagebox.showerror("Kural İhlali", str(h))
+        except Exception as e:
+            messagebox.showerror("Hata", str(e))
 
     def _nrv_simule_et(self):
         try:
@@ -417,40 +450,46 @@ class IkinciTurUygulamasi:
         if not iid or not s:
             return messagebox.showwarning("Uyarı", "Önce geçerli bir İade ID girin veya listeden seçin.")
         baglanti = baglanti_al()
-        baglanti.execute("UPDATE iade_talepleri SET tahmini_satis_fiyati=?, yenileme_maliyeti=?, satis_gideri=?, nrv_degeri=?, karar_onerisi=?, sorumlu_kullanici=? WHERE iade_id=?",
-                         (float(self.kk["satis"].get()), float(self.kk["yenileme"].get()), float(self.kk["gider"].get()), s["nrv"], s["karar"], self.kullanici["kullanici_adi"], iid))
-        baglanti.execute("INSERT INTO kalite_kontrolleri (iade_id, kontrol_tarihi, kusur_derecesi, hijyen_uygun_mu, aciklama) VALUES (?, ?, ?, ?, ?)",
-                         (iid, datetime.now().strftime("%Y-%m-%d"), self.kk["kusur"].get(), int(self.kk["hijyen"].get()), s["gerekce"]))
-        baglanti.commit()
-        baglanti.close()
+        try:
+            baglanti.execute("UPDATE iade_talepleri SET tahmini_satis_fiyati=?, yenileme_maliyeti=?, satis_gideri=?, nrv_degeri=?, karar_onerisi=?, sorumlu_kullanici=? WHERE iade_id=?",
+                             (float(self.kk["satis"].get()), float(self.kk["yenileme"].get()), float(self.kk["gider"].get()), s["nrv"], s["karar"], self.kullanici["kullanici_adi"], iid))
+            baglanti.execute("INSERT INTO kalite_kontrolleri (iade_id, kontrol_tarihi, kusur_derecesi, hijyen_uygun_mu, aciklama) VALUES (?, ?, ?, ?, ?)",
+                             (iid, datetime.now().strftime("%Y-%m-%d"), self.kk["kusur"].get(), int(self.kk["hijyen"].get()), s["gerekce"]))
+            baglanti.commit()
+        finally:
+            baglanti.close()
         self.tum_verileri_yenile()
-        messagebox.showinfo("Kaydedildi", f"{iid} güncellendi ({s['karar']}).")
+        messagebox.showinfo("Başarıyla Kayıt Yapıldı", f"Başarıyla kayıt yapıldı!\n\n{iid} güncellendi ({s['karar']}).")
 
     def _csv_ice_aktar(self):
         yol = filedialog.askopenfilename(filetypes=[("CSV", "*.csv")])
         if not yol:
             return
         baglanti = baglanti_al()
-        with open(yol, encoding="utf-8") as f:
-            for idx, r in enumerate(csv.DictReader(f), 1):
-                nrv = nrv_hesapla(r["tahmini_satis_fiyati"], r["yenileme_maliyeti"], r["satis_gideri"])
-                baglanti.execute("INSERT INTO iade_talepleri (iade_id, siparis_id, sku, iade_tarihi, iade_nedeni, mevcut_durum, tahmini_satis_fiyati, yenileme_maliyeti, satis_gideri, nrv_degeri, karar_onerisi, sorumlu_kullanici) VALUES (?, ?, ?, ?, ?, 'TALEP_ALINDI', ?, ?, ?, ?, 'BEKLEMEDE', ?)",
-                                 (f"IAD-CSV-{datetime.now().strftime('%H%M%S')}-{idx}", r["siparis_id"], r["sku"], r["iade_tarihi"], r["iade_nedeni"], float(r["tahmini_satis_fiyati"]), float(r["yenileme_maliyeti"]), float(r["satis_gideri"]), nrv, self.kullanici["kullanici_adi"]))
-        baglanti.commit()
-        baglanti.close()
+        try:
+            with open(yol, encoding="utf-8") as f:
+                for idx, r in enumerate(csv.DictReader(f), 1):
+                    nrv = nrv_hesapla(r["tahmini_satis_fiyati"], r["yenileme_maliyeti"], r["satis_gideri"])
+                    baglanti.execute("INSERT INTO iade_talepleri (iade_id, siparis_id, sku, iade_tarihi, iade_nedeni, mevcut_durum, tahmini_satis_fiyati, yenileme_maliyeti, satis_gideri, nrv_degeri, karar_onerisi, sorumlu_kullanici) VALUES (?, ?, ?, ?, ?, 'TALEP_ALINDI', ?, ?, ?, ?, 'BEKLEMEDE', ?)",
+                                     (f"IAD-CSV-{datetime.now().strftime('%H%M%S')}-{idx}", r["siparis_id"], r["sku"], r["iade_tarihi"], r["iade_nedeni"], float(r["tahmini_satis_fiyati"]), float(r["yenileme_maliyeti"]), float(r["satis_gideri"]), nrv, self.kullanici["kullanici_adi"]))
+            baglanti.commit()
+        finally:
+            baglanti.close()
         self.tum_verileri_yenile()
-        messagebox.showinfo("Tamamlandı", "CSV verileri sisteme aktarıldı.")
+        messagebox.showinfo("Başarıyla Kayıt Yapıldı", "Başarıyla kayıt yapıldı!\n\nCSV verileri sisteme aktarıldı.")
 
     def _csv_disa_aktar(self):
         yol = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="ikincitur_nrv_raporu.csv")
         if not yol:
             return
         baglanti = baglanti_al()
-        satirlar = baglanti.execute("SELECT * FROM iade_talepleri").fetchall()
-        with open(yol, "w", newline="", encoding="utf-8-sig") as f:
-            if satirlar:
-                w = csv.writer(f)
-                w.writerow(satirlar[0].keys())
-                w.writerows(tuple(s) for s in satirlar)
-        baglanti.close()
+        try:
+            satirlar = baglanti.execute("SELECT * FROM iade_talepleri").fetchall()
+            with open(yol, "w", newline="", encoding="utf-8-sig") as f:
+                if satirlar:
+                    w = csv.writer(f)
+                    w.writerow(satirlar[0].keys())
+                    w.writerows(tuple(s) for s in satirlar)
+        finally:
+            baglanti.close()
         messagebox.showinfo("Tamamlandı", "Rapor dışa aktarıldı.")
