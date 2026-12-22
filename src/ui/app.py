@@ -5,16 +5,13 @@ AMAÇ: Giriş ekranı ve 5 ana modül (İade Talebi & Politika, Kabul & Muayene,
 """
 
 import csv
+from src.data.database import baglanti_al, sifre_hashle
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from src.data.database import baglanti_al
 from src.services.nrv_engine import aksiyon_karari_ver, nrv_hesapla
 from src.services.state_machine import DURUM_ETIKETLERI, GECERLI_GECISLER, GecersizDurumGecisiHatasi, durum_guncelle
-
-VARSAYILAN_SIFRELER = {"admin": "1234", "op_ahmet": "1234", "rapor_ayse": "1234"}
-
 
 class GirisPenceresi:
     def __init__(self, kok: tk.Tk, basarili_giris_callback):
@@ -30,10 +27,15 @@ class GirisPenceresi:
 
         tk.Label(kart, text="B06 — İkinciTur", bg="white", fg="#1E4620", font=("Segoe UI", 15, "bold")).pack()
         tk.Label(kart, text="Likya Outdoor İade Yönetimi ve Geri Kazanım", bg="white", fg="#52606D", font=("Segoe UI", 9)).pack(pady=(2, 16))
-
         tk.Label(kart, text="Kullanıcı Adı:", bg="white", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        self.kul_giris = ttk.Combobox(kart, values=["admin", "op_ahmet", "rapor_ayse"], font=("Segoe UI", 10))
-        self.kul_giris.set("admin")
+        baglanti = baglanti_al()
+        try:
+         kullanicilar = [r[0] for r in baglanti.execute("SELECT kullanici_adi FROM kullanicilar ORDER BY kullanici_id")]
+        finally:
+         baglanti.close()
+
+        self.kul_giris = ttk.Combobox(kart, values=kullanicilar, font=("Segoe UI", 10))
+        self.kul_giris.set(kullanicilar[0] if kullanicilar else "")
         self.kul_giris.pack(fill="x", pady=(2, 10))
 
         tk.Label(kart, text="Şifre:", bg="white", font=("Segoe UI", 9, "bold")).pack(anchor="w")
@@ -50,15 +52,24 @@ class GirisPenceresi:
     def _giris_kontrol(self):
         kul = self.kul_giris.get().strip()
         sifre = self.sifre_giris.get().strip()
+        girilen_hash = sifre_hashle(sifre)
+
         baglanti = baglanti_al()
         try:
-            kayit = baglanti.execute("SELECT kullanici_adi, ad_soyad, rol FROM kullanicilar WHERE kullanici_adi = ?", (kul,)).fetchone()
+            kayit = baglanti.execute(
+                "SELECT kullanici_adi, ad_soyad, rol, sifre_hash FROM kullanicilar WHERE kullanici_adi = ?",
+                (kul,),
+            ).fetchone()
         finally:
             baglanti.close()
 
-        if not kayit or VARSAYILAN_SIFRELER.get(kul) != sifre:
-            return messagebox.showerror("Giriş Başarısız", "Kullanıcı adı veya şifre hatalı!\n(Test şifresi: 1234)")
-        self.callback(dict(kayit))
+        if not kayit or kayit["sifre_hash"] != girilen_hash:
+            return messagebox.showerror("Giriş Başarısız", "Kullanıcı adı veya şifre hatalı!")
+        self.callback({
+            "kullanici_adi": kayit["kullanici_adi"],
+            "ad_soyad": kayit["ad_soyad"],
+            "rol": kayit["rol"],
+        })
 
 
 class IkinciTurUygulamasi:
@@ -66,7 +77,23 @@ class IkinciTurUygulamasi:
         self.kok = kok
         self.kullanici = kullanici
         self.cikis_callback = cikis_callback
-        self.salt_okunur = kullanici["rol"] == "Raporlama"
+        self.rol = kullanici["rol"]
+        self.salt_okunur = self.rol == "Raporlama"
+
+        # Hangi rol hangi hedef durumlara geçiş yapabilir?
+        self.rol_izinli_gecisler = {
+            "Admin": {
+                "TALEP_ALINDI", "DEPODA_TESLIM", "KALITE_KONTROL",
+                "ONARIM_BEKLIYOR", "STOGA_ALINDI", "OUTLET_SATIS",
+                "TEDARIKCI_IADE", "HURDA_BERTARAF",
+            },
+            "Operasyon": {
+                "DEPODA_TESLIM", "STOGA_ALINDI", "OUTLET_SATIS",
+                "TEDARIKCI_IADE", "HURDA_BERTARAF",
+            },
+            "Kalite_Kontrol": {"KALITE_KONTROL"},
+            "Raporlama": set(),
+        }
 
         self.kok.title("B06 — IkinciTur | Likya Outdoor İade Yönetimi ve Geri Kazanım Karar Sistemi")
         self.kok.geometry("1220x710")
@@ -86,8 +113,8 @@ class IkinciTurUygulamasi:
         self._sekmeleri_kur()
         self.tum_verileri_yenile()
 
-    def _tablo_kur(self, ebeveyn, kolonlar, genislik=140):
-        tablo = ttk.Treeview(ebeveyn, columns=list(kolonlar.keys()), show="headings")
+    def _tablo_kur(self, ebeveyn, kolonlar, genislik=140, yukseklik=None):
+        tablo = ttk.Treeview(ebeveyn, columns=list(kolonlar.keys()), show="headings", height=yukseklik or 10)
         for k, baslik in kolonlar.items():
             tablo.heading(k, text=baslik)
             tablo.column(k, width=genislik, anchor="w" if k == "urun" else "center")
@@ -131,7 +158,7 @@ class IkinciTurUygulamasi:
         self.yeni_aciklama = tk.StringVar()
 
         tk.Label(form1, text="Sipariş No:", bg="white", font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=4)
-        self.siparis_combo = ttk.Combobox(form1, textvariable=self.yeni_siparis, width=36)
+        self.siparis_combo = ttk.Combobox(form1, textvariable=self.yeni_siparis, width=58)
         self.siparis_combo.grid(row=0, column=1, padx=6, pady=4)
         self.siparis_combo.bind("<<ComboboxSelected>>", self._siparis_secildi)
 
@@ -146,7 +173,7 @@ class IkinciTurUygulamasi:
 
         btn_politika = tk.Button(form1, text="Politika Kontrolü Yap & Kaydet", command=self._yeni_iade_olustur, bg="#2E6B30", fg="white", font=("Segoe UI", 9, "bold"), padx=14, pady=4)
         btn_politika.grid(row=1, column=4, columnspan=2, sticky="e", padx=6)
-        if self.salt_okunur:
+        if self.rol not in ("Admin", "Operasyon"):
             btn_politika.config(state="disabled")
 
         self.talep_tablo = self._tablo_kur(s1, {
@@ -158,7 +185,7 @@ class IkinciTurUygulamasi:
         alt1.pack(fill="x", padx=10, pady=(0, 8))
         btn_teslim = tk.Button(alt1, text="Seçili Kargoyu Depoda Teslim Al (Onay -> Kabul)", command=self._hizli_teslim_al, bg="#1E4620", fg="white", font=("Segoe UI", 9, "bold"), padx=14, pady=5)
         btn_teslim.pack(side="left")
-        if self.salt_okunur:
+        if self.rol not in ("Admin", "Operasyon"):
             btn_teslim.config(state="disabled")
 
         # --- SEKME 2: KABUL & MUAYENE ---
@@ -220,7 +247,7 @@ class IkinciTurUygulamasi:
         tk.Button(btn_kutu, text="NRV Hesapla", command=self._nrv_simule_et, bg="#0F766E", fg="white", padx=12).pack(side="left", padx=(0, 8))
         btn_kaydet = tk.Button(btn_kutu, text="Kararı İadeye Kaydet", command=self._nrv_kaydet, bg="#1E4620", fg="white", padx=12)
         btn_kaydet.pack(side="left")
-        if self.salt_okunur:
+        if self.rol not in ("Admin", "Kalite_Kontrol"):
             btn_kaydet.config(state="disabled")
 
         sag = tk.LabelFrame(s3, text="Karar Motoru Sonucu", bg="white", padx=12, pady=10, font=("Segoe UI", 9, "bold"))
@@ -262,12 +289,17 @@ class IkinciTurUygulamasi:
         ust_csv.pack(fill="x", padx=10, pady=4)
         btn_ice = tk.Button(ust_csv, text="CSV'den İade İçe Aktar", command=self._csv_ice_aktar, bg="#1E4620", fg="white", padx=10)
         btn_ice.pack(side="left", padx=(0, 8))
-        if self.salt_okunur:
+        if self.rol != "Admin":
             btn_ice.config(state="disabled")
         tk.Button(ust_csv, text="NRV Raporunu CSV Dışa Aktar", command=self._csv_disa_aktar, bg="#2E6B30", fg="white", padx=10).pack(side="left")
 
-        self.ozet_tablo = self._tablo_kur(s5, {"karar": "Karar Kanalı", "adet": "Adet", "liste": "Toplam Liste (TL)", "nrv": "Toplam NRV (TL)", "ort": "Ort. NRV (TL)"}, 180)
-        self.denetim_tablo = self._tablo_kur(s5, {"lid": "Log ID", "iid": "İade ID", "onceki": "Önceki Durum", "yeni": "Yeni Durum", "kul": "Kullanıcı", "zaman": "Zaman", "not": "Açıklama"}, 145)
+        self.ozet_tablo = self._tablo_kur(s5, {"karar": "Karar Kanalı", "adet": "Adet", "liste": "Toplam Liste (TL)", "nrv": "Toplam NRV (TL)", "ort": "Ort. NRV (TL)"}, 180, yukseklik=4)
+        tk.Label(s5, text="Pareto Analizi (80/20) — En Çok İade Gelen Ürünler", bg="#F2F4F3", fg="#1E4620", font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=12, pady=(4, 0))
+        self.pareto_tablo = self._tablo_kur(s5, {
+            "sku": "SKU", "urun": "Ürün Adı", "adet": "İade Adedi",
+            "pay": "Oran (%)", "kum": "Kümülatif (%)", "sinif": "ABC Sınıfı"
+        }, 160, yukseklik=5)
+        self.denetim_tablo = self._tablo_kur(s5, {"lid": "Log ID", "iid": "İade ID", "onceki": "Önceki Durum", "yeni": "Yeni Durum", "kul": "Kullanıcı", "zaman": "Zaman", "not": "Açıklama"}, 145, yukseklik=5)
 
     def _siparis_secildi(self, _=None):
         secilen = self.yeni_siparis.get()
@@ -300,7 +332,7 @@ class IkinciTurUygulamasi:
             self.kpi["nrv"].config(text=f"{top_nrv:,.2f} TL")
             self.kpi["oran"].config(text=f"%{ort_oran:.1f}")
 
-            for t in (self.talep_tablo, self.urun_tablo, self.ozet_tablo, self.stok_tablo, self.denetim_tablo):
+            for t in (self.talep_tablo, self.urun_tablo, self.ozet_tablo, self.pareto_tablo, self.stok_tablo, self.denetim_tablo):
                 t.delete(*t.get_children())
 
             for r in c.execute("SELECT i.iade_id, i.siparis_id, u.urun_adi, i.iade_nedeni, i.iade_tarihi, i.mevcut_durum FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku ORDER BY i.rowid DESC"):
@@ -317,6 +349,18 @@ class IkinciTurUygulamasi:
 
             for r in c.execute("SELECT i.karar_onerisi, COUNT(*), SUM(u.liste_fiyati), SUM(i.nrv_degeri), AVG(i.nrv_degeri) FROM iade_talepleri i JOIN urunler u ON i.sku=u.sku GROUP BY i.karar_onerisi ORDER BY 4 DESC"):
                 self.ozet_tablo.insert("", "end", values=(r[0], r[1], f"{r[2]:,.2f}", f"{r[3]:,.2f}", f"{r[4]:,.2f}"))
+
+            pareto_satirlar = c.execute(
+                "SELECT i.sku, u.urun_adi, COUNT(*) AS adet "
+                "FROM iade_talepleri i JOIN urunler u ON i.sku = u.sku "
+                "GROUP BY i.sku, u.urun_adi ORDER BY adet DESC"
+            ).fetchall()
+            kum_yuzde = 0.0
+            for r in pareto_satirlar:
+                oran = (r[2] / toplam * 100) if toplam > 0 else 0
+                kum_yuzde += oran
+                sinif = "A (%80 Kritik)" if kum_yuzde <= 80.01 else ("B (%15 Orta)" if kum_yuzde <= 95.01 else "C (%5 Düşük)")
+                self.pareto_tablo.insert("", "end", values=(r[0], r[1], r[2], f"%{oran:.1f}", f"%{kum_yuzde:.1f}", sinif))
 
             for r in c.execute("SELECT sh.hareket_id, sh.iade_id, sh.sku, u.urun_adi, sh.lokasyon_kodu, sl.depo_bolgesi, sh.hareket_turu, sh.hareket_tarihi FROM stok_hareketleri sh JOIN urunler u ON sh.sku=u.sku JOIN stok_lokasyonlari sl ON sh.lokasyon_kodu=sl.lokasyon_kodu ORDER BY sh.hareket_id DESC"):
                 self.stok_tablo.insert("", "end", values=tuple(r))
@@ -412,7 +456,11 @@ class IkinciTurUygulamasi:
         v = self.iade_tablo.item(secim[0], "values")
         self.secili_lbl.config(text=f"Seçili: {v[0]} ({v[5]})")
         self.kk["id"].set(v[0])
-        izinliler = GECERLI_GECISLER.get(v[5], [])
+
+        tum_gecisler = GECERLI_GECISLER.get(v[5], [])
+        rol_izni = self.rol_izinli_gecisler.get(self.rol, set())
+        izinliler = [d for d in tum_gecisler if d in rol_izni]
+
         self.hedef_secim["values"] = izinliler
         self.hedef_secim.set(izinliler[0] if izinliler else "")
 
@@ -420,8 +468,33 @@ class IkinciTurUygulamasi:
         secim = self.iade_tablo.selection()
         if not secim or not self.hedef_secim.get():
             return messagebox.showwarning("Uyarı", "Geçerli bir kayıt ve hedef durum seçin.")
+
+        v = self.iade_tablo.item(secim[0], "values")
+        iade_id, sku = v[0], v[2]
+        hedef = self.hedef_secim.get()
+
         try:
-            _, mesaj = durum_guncelle(self.iade_tablo.item(secim[0], "values")[0], self.hedef_secim.get(), self.kullanici["kullanici_adi"], self.not_giris.get().strip() or "Arayüz güncellemesi")
+            _, mesaj = durum_guncelle(iade_id, hedef, self.kullanici["kullanici_adi"], self.not_giris.get().strip() or "Arayüz güncellemesi")
+
+            # Kapanış durumlarında otomatik depo stok hareketi düş
+            raf_haritasi = {
+                "STOGA_ALINDI": ("A-01-ANA", "BIRINCIL_STOK"),
+                "OUTLET_SATIS": ("B-02-OUT", "OUTLET_STOK"),
+                "TEDARIKCI_IADE": ("D-04-KAR", "TEDARIKCI_CIKIS"),
+                "HURDA_BERTARAF": ("D-04-KAR", "HURDA_CIKIS"),
+            }
+            if hedef in raf_haritasi:
+                lokasyon, hareket_turu = raf_haritasi[hedef]
+                baglanti = baglanti_al()
+                try:
+                    baglanti.execute(
+                        "INSERT INTO stok_hareketleri (iade_id, sku, lokasyon_kodu, hareket_turu, hareket_tarihi) VALUES (?, ?, ?, ?, ?)",
+                        (iade_id, sku, lokasyon, hareket_turu, datetime.now().strftime("%Y-%m-%d"))
+                    )
+                    baglanti.commit()
+                finally:
+                    baglanti.close()
+
             self.not_giris.delete(0, tk.END)
             self.tum_verileri_yenile()
             messagebox.showinfo("Başarıyla Kayıt Yapıldı", f"Başarıyla kayıt yapıldı!\n\n{mesaj}")
@@ -455,6 +528,16 @@ class IkinciTurUygulamasi:
                              (float(self.kk["satis"].get()), float(self.kk["yenileme"].get()), float(self.kk["gider"].get()), s["nrv"], s["karar"], self.kullanici["kullanici_adi"], iid))
             baglanti.execute("INSERT INTO kalite_kontrolleri (iade_id, kontrol_tarihi, kusur_derecesi, hijyen_uygun_mu, aciklama) VALUES (?, ?, ?, ?, ?)",
                              (iid, datetime.now().strftime("%Y-%m-%d"), self.kk["kusur"].get(), int(self.kk["hijyen"].get()), s["gerekce"]))
+            mevcut = baglanti.execute(
+                "SELECT mevcut_durum FROM iade_talepleri WHERE iade_id = ?", (iid,)
+            ).fetchone()
+            durum_str = mevcut["mevcut_durum"] if mevcut else "BILINMIYOR"
+            log_not = f"NRV kaydedildi: {s['nrv']:,.2f} TL | Öneri: {s['karar']}"
+            baglanti.execute(
+                "INSERT INTO durum_gecmisi (iade_id, onceki_durum, yeni_durum, degistiren_kullanici, islem_zamani, notlar) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (iid, durum_str, durum_str, self.kullanici["kullanici_adi"], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), log_not)
+            )
             baglanti.commit()
         finally:
             baglanti.close()

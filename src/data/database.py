@@ -1,8 +1,11 @@
 import sqlite3
 from pathlib import Path
+import hashlib
 
 VERITABANI_YOLU = Path(__file__).resolve().parents[2] / "data" / "ikincitur.db"
 
+def sifre_hashle(sifre: str) -> str:
+    return hashlib.sha256(sifre.encode("utf-8")).hexdigest()
 
 def baglanti_al(veritabani_yolu: Path = VERITABANI_YOLU) -> sqlite3.Connection:
     veritabani_yolu.parent.mkdir(parents=True, exist_ok=True)
@@ -18,12 +21,13 @@ def veritabani_kur(veritabani_yolu: Path = VERITABANI_YOLU) -> None:
 
     imlec.executescript(
         """
-        -- 1. Kullanıcılar ve Roller
+   -- 1. Kullanıcılar ve Roller
         CREATE TABLE IF NOT EXISTS kullanicilar (
             kullanici_id INTEGER PRIMARY KEY AUTOINCREMENT,
             kullanici_adi TEXT UNIQUE NOT NULL,
+            sifre_hash TEXT NOT NULL,
             ad_soyad TEXT NOT NULL,
-            rol TEXT NOT NULL CHECK(rol IN ('Admin', 'Operasyon', 'Raporlama'))
+            rol TEXT NOT NULL CHECK(rol IN ('Admin', 'Operasyon', 'Kalite_Kontrol', 'Raporlama'))
         );
 
         -- 2. Tedarikçiler
@@ -135,11 +139,12 @@ def veritabani_kur(veritabani_yolu: Path = VERITABANI_YOLU) -> None:
 
     # Varsayılan kullanıcılar ve depo lokasyonları
     imlec.executemany(
-        "INSERT OR IGNORE INTO kullanicilar (kullanici_adi, ad_soyad, rol) VALUES (?, ?, ?)",
+        "INSERT OR IGNORE INTO kullanicilar (kullanici_adi, sifre_hash, ad_soyad, rol) VALUES (?, ?, ?, ?)",
         [
-            ("admin", "Sistem Yöneticisi", "Admin"),
-            ("op_ahmet", "Ahmet Yılmaz (Depo & KK)", "Operasyon"),
-            ("rapor_ayse", "Ayşe Demir (Finans & Analiz)", "Raporlama"),
+            ("admin", sifre_hashle("1234"), "Sistem Yöneticisi", "Admin"),
+            ("op_ahmet", sifre_hashle("1234"), "Ahmet Yılmaz (Depo)", "Operasyon"),
+            ("kalite_veli", sifre_hashle("1234"), "Veli Demir (Kalite Kontrol)", "Kalite_Kontrol"),
+            ("rapor_ayse", sifre_hashle("1234"), "Ayşe Demir (Finans & Analiz)", "Raporlama"),
         ],
     )
 
